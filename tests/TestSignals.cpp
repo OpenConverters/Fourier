@@ -1,7 +1,9 @@
 // Arithmetic, calculus, volt-seconds, power and switching-cycle records.
+#include "fourier/Fft.h"
 #include "TestTypes.h"
 
 #include <cmath>
+#include <complex>
 #include <vector>
 
 using Catch::Matchers::WithinAbs;
@@ -149,4 +151,22 @@ TEST_CASE("Processed data that cannot define a waveform is refused, never comple
 TEST_CASE("A refusal is a fourier::Error, never a std::runtime_error a solver would swallow", "[signals][refusals]") {
     STATIC_CHECK_FALSE(std::is_base_of_v<std::runtime_error, fourier::Error>);
     STATIC_CHECK(std::is_base_of_v<std::exception, fourier::Error>);
+}
+
+TEST_CASE("The FFT of a cosine is its two lines, and the inverse gives the samples back", "[fft]") {
+    const size_t N = 64;
+    std::vector<std::complex<double>> samples(N);
+    for (size_t n = 0; n < N; ++n) {
+        samples[n] = 3.0 + 2.0 * std::cos(2 * 3.14159265358979323846 * 5 * n / N);
+    }
+    auto spectrum = samples;
+    fourier::fft(spectrum);
+    for (size_t k = 0; k < N; ++k) {
+        const double expected = k == 0 ? 3.0 * N : (k == 5 || k == N - 5) ? 1.0 * N : 0.0;
+        CHECK(std::abs(spectrum[k] - expected) < 1e-11);
+    }
+    fourier::ifft(spectrum);
+    for (size_t n = 0; n < N; ++n) {
+        CHECK(std::abs(spectrum[n] - samples[n]) < 1e-13);
+    }
 }
