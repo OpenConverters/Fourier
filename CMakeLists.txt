@@ -40,7 +40,7 @@ endif()
 set(GENERATED "${CMAKE_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${GENERATED}")
 add_custom_command(OUTPUT "${GENERATED}/PEAS.hpp"
-    COMMAND "${QUICKTYPE}" -l c++ -s schema "${PEAS_DIR}/schemas/inputs/operatingPointExcitation.json#/"
+    COMMAND "${QUICKTYPE}" -l c++ -s schema "${PEAS_DIR}/schemas/inputs/operatingPointExcitation.json"
             -S "${PEAS_DIR}/schemas/utils.json" -t OperatingPointExcitation -o "${GENERATED}/PEAS.hpp" --namespace PEAS
             --source-style single-source --type-style pascal-case --member-style underscore-case
             --enumerator-style upper-underscore-case --no-boost
