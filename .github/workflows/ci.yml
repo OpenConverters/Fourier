@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest, macos-latest ]
+    runs-on: ${{ matrix.os }}
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        submodules: true
+    - name: Install quicktype
+      run: npm install -g quicktype@23.2.6
+    - name: Configure
+      run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ runner.os == 'Windows' && '-DQUICKTYPE=quicktype.cmd' || '' }}
+    - name: Build
+      run: cmake --build build --config Release --parallel 4
+    - name: Test
+      shell: bash
+      run: $(find build -name fourier_tests -o -name fourier_tests.exe | head -1)
