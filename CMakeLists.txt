@@ -29,7 +29,14 @@ set(PEAS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/PEAS" CACHE PATH "Path to the PEA
 if (NOT EXISTS "${PEAS_DIR}/schemas/inputs/operatingPointExcitation.json")
     message(FATAL_ERROR "PEAS not found in ${PEAS_DIR}: run 'git submodule update --init', or pass -DPEAS_DIR=<path>.")
 endif()
-find_program(QUICKTYPE quicktype REQUIRED)
+if (WIN32)
+    find_program(QUICKTYPE NAMES quicktype.cmd quicktype)  # npm's extensionless "quicktype" is a shell script
+else()
+    find_program(QUICKTYPE quicktype)
+endif()
+if (NOT QUICKTYPE)
+    message(FATAL_ERROR "quicktype not found: npm install -g quicktype@23.2.6")
+endif()
 set(GENERATED "${CMAKE_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${GENERATED}")
 add_custom_command(OUTPUT "${GENERATED}/PEAS.hpp"
@@ -43,4 +50,7 @@ add_custom_command(OUTPUT "${GENERATED}/PEAS.hpp"
 # Catch2: run ./fourier_tests directly.
 add_executable(fourier_tests tests/Instantiate.cpp tests/TestSignals.cpp tests/TestWaveforms.cpp "${GENERATED}/PEAS.hpp")
 target_include_directories(fourier_tests SYSTEM PRIVATE "${GENERATED}" "${json_SOURCE_DIR}/include" "${json_SOURCE_DIR}/include/nlohmann")
+if (MSVC)
+    target_compile_options(fourier_tests PRIVATE /utf-8 /bigobj)
+endif()
 target_link_libraries(fourier_tests PRIVATE fourier Catch2::Catch2WithMain)

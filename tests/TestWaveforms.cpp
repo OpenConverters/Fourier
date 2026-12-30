@@ -1176,7 +1176,7 @@ Waveform line_choke_current(size_t subdivision, double linePeak) {
     waveform.set_data(data);
     return waveform;
 }
-constexpr double lineChokePeak = 125 * std::sqrt(2.0);
+constexpr double lineChokePeak = 125 * 1.41421356237309504880;
 // Amplitude of the n-th (odd) harmonic of a triangle of peak 2 A: 8 x 2 / (pi^2 n^2).
 double triangle_harmonic(size_t n) { return 16 / (kPi * kPi * double(n * n)); }
 }  // namespace

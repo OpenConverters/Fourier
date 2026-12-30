@@ -20,7 +20,7 @@ jobs:
     - name: Install quicktype
       run: npm install -g quicktype@23.2.6
     - name: Configure
-      run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release ${{ runner.os == 'Windows' && '-DQUICKTYPE=quicktype.cmd' || '' }}
+      run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
     - name: Build
       run: cmake --build build --config Release --parallel 4
     - name: Test
