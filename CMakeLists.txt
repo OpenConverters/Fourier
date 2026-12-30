@@ -50,6 +50,7 @@ add_custom_command(OUTPUT "${GENERATED}/PEAS.hpp"
 # Catch2: run ./fourier_tests directly.
 add_executable(fourier_tests tests/Instantiate.cpp tests/TestSignals.cpp tests/TestWaveforms.cpp "${GENERATED}/PEAS.hpp")
 target_include_directories(fourier_tests SYSTEM PRIVATE "${GENERATED}" "${json_SOURCE_DIR}/include" "${json_SOURCE_DIR}/include/nlohmann")
+target_compile_definitions(fourier_tests PRIVATE _USE_MATH_DEFINES)  # M_PI on MSVC
 if (MSVC)
     target_compile_options(fourier_tests PRIVATE /utf-8 /bigobj)
 endif()
