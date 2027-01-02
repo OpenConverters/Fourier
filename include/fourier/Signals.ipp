@@ -13,6 +13,7 @@
 #include "fourier/NumberFormat.h"
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 #include <complex>
@@ -158,7 +159,7 @@ struct SignalsHelpers {
 
     static size_t waveform_bytes(const Waveform& waveform) {
         return sizeof(Waveform) + waveform.get_data().size() * sizeof(double) +
-               (waveform.get_time() ? waveform.get_time()->size() * sizeof(double) : 0);
+               (Types::time_ref(waveform) ? Types::time_ref(waveform)->size() * sizeof(double) : 0);
     }
 
     // The whole of a Waveform as a memo key.
@@ -169,18 +170,18 @@ struct SignalsHelpers {
         std::optional<WaveformLabel> ancillaryLabel;
 
         explicit WaveformKey(const Waveform& waveform)
-            : data(waveform.get_data()), time(waveform.get_time()), numberPeriods(waveform.get_number_periods()),
+            : data(waveform.get_data()), time(Types::time_ref(waveform)), numberPeriods(waveform.get_number_periods()),
               ancillaryLabel(waveform.get_ancillary_label()) {}
 
         bool matches(const Waveform& waveform) const {
             if (numberPeriods != waveform.get_number_periods() || ancillaryLabel != waveform.get_ancillary_label()) {
                 return false;
             }
-            // The data by reference first: it tells almost every miss apart. get_time() returns a copy.
+            // The data by reference first: it tells almost every miss apart. The time axis next.
             if (!same_bits(data, waveform.get_data())) {
                 return false;
             }
-            const auto otherTime = waveform.get_time();
+            const auto& otherTime = Types::time_ref(waveform);
             return time.has_value() == otherTime.has_value() && (!time || same_bits(*time, *otherTime));
         }
 
@@ -340,7 +341,7 @@ struct SignalsHelpers {
             return;
         }
         const size_t numberPoints = waveform.get_data().size();
-        const auto time = waveform.get_time();
+        const auto& time = Types::time_ref(waveform);
         if (time && time->size() == numberPoints && numberPoints >= vertexCount.value()) {
             return;
         }
@@ -380,7 +381,7 @@ struct SignalsHelpers {
             return;
         }
         const size_t numberPoints = waveform.get_data().size();
-        const auto time = waveform.get_time();
+        const auto& time = Types::time_ref(waveform);
         if (time && time->size() == numberPoints && numberPoints >= verticesRead.value()) {
             return;
         }
@@ -395,7 +396,7 @@ struct SignalsHelpers {
     // The time-weighted mean of a waveform: over its time axis when it has one, else over its
     // uniform samples (a data-only waveform, which the schema allows).
     static double waveform_mean(const Waveform& waveform) {
-        if (waveform.get_time()) {
+        if (Types::time_ref(waveform)) {
             return Signals<Types>::calculate_waveform_average(waveform);
         }
         return std::accumulate(waveform.get_data().begin(), waveform.get_data().end(), 0.0) / waveform.get_data().size();
@@ -484,7 +485,7 @@ struct SignalsHelpers {
         size_t peakIndex = std::distance(data.begin(), max_element(data.begin(), data.end()));
         size_t troughIndex = std::distance(data.begin(), min_element(data.begin(), data.end()));
 
-        const auto timeOptional = waveform.get_time();
+        const auto& timeOptional = Types::time_ref(waveform);
         if (timeOptional && timeOptional->size() == numberPoints && numberPoints > 1) {
             const auto& time = *timeOptional;
             // Raw uniform samples stop one step short of the period, so their span is
@@ -533,10 +534,7 @@ struct SignalsHelpers {
         // above its own level for the whole period.
         double midLevel = (maximum + minimum) / 2;
 
-        // get_time() returns the optional BY VALUE, so bind the copy to a named local
-        // — a reference into `waveform.get_time().value()` dangles the moment the
-        // temporary optional dies (-Werror=dangling-reference catches it).
-        const auto timeOptional = waveform.get_time();
+        const auto& timeOptional = Types::time_ref(waveform);
         if (timeOptional && timeOptional->size() == data.size()) {
             const auto& time = *timeOptional;
             double totalPeriod = time.back() - time.front();
@@ -574,7 +572,7 @@ struct SignalsHelpers {
         double offset = (maximum + minimum) / 2;
         size_t troughIndex = std::distance(data.begin(), min_element(data.begin(), data.end()));
 
-        const auto timeOptional = waveform.get_time();
+        const auto& timeOptional = Types::time_ref(waveform);
         const bool useTime = timeOptional && timeOptional->size() == numberPoints && numberPoints > 1 &&
                              (timeOptional->back() - timeOptional->front()) > 0;
         double period = 0;
@@ -638,7 +636,7 @@ struct SignalsHelpers {
         // signal against a sine that is stretched wherever compression thinned the
         // samples. Index-derived angle is only correct for uniform sampling, which is
         // the no-time fallback below.
-        const auto timeOptional = waveform.get_time();
+        const auto& timeOptional = Types::time_ref(waveform);
         const bool useTime = timeOptional && timeOptional->size() == numberPoints && numberPoints > 1 &&
                              (timeOptional->back() - timeOptional->front()) > 0;
 
@@ -829,8 +827,8 @@ struct SignalsHelpers {
         }
 
         double period = 0;
-        if (compressedWaveform.get_time()) {
-            period = compressedWaveform.get_time()->back() - compressedWaveform.get_time()->front();
+        if (Types::time_ref(compressedWaveform)) {
+            period = Types::time_ref(compressedWaveform)->back() - Types::time_ref(compressedWaveform)->front();
         }
 
         // Volt-second balance of a 5-point rectangle (RECTANGULAR vs UNIPOLAR_RECTANGULAR).
@@ -858,12 +856,12 @@ struct SignalsHelpers {
         }
         // Each level held from one edge to the next, every interval of the period counted.
         auto rectangleVoltSecondsEdgesAtSecondAndFourthPoints = [&compressedWaveform]() {
-            const auto time = compressedWaveform.get_time().value();
+            const auto& time = Types::time_ref(compressedWaveform).value();
             const auto& data = compressedWaveform.get_data();
             return (time[2] - time[0]) * data[2] + (time[4] - time[2]) * data[4];
         };
         auto rectangleVoltSecondsEdgesAtFirstAndThirdPoints = [&compressedWaveform]() {
-            const auto time = compressedWaveform.get_time().value();
+            const auto& time = Types::time_ref(compressedWaveform).value();
             const auto& data = compressedWaveform.get_data();
             return (time[1] - time[0]) * data[1] + (time[3] - time[1]) * data[3] + (time[4] - time[3]) * data[4];
         };
@@ -872,15 +870,15 @@ struct SignalsHelpers {
             compressedWaveform.get_data()[0] == compressedWaveform.get_data()[2]) {
                 return WaveformLabel::TRIANGULAR;
         }
-        else if (compressedWaveform.get_time()) {
+        else if (Types::time_ref(compressedWaveform)) {
             if (compressedWaveform.get_data().size() == 4 &&
-                is_close_enough(compressedWaveform.get_time().value()[1], compressedWaveform.get_time().value()[2], 1.5 * period / numberPointsSampledWaveforms) &&
+                is_close_enough(Types::time_ref(compressedWaveform).value()[1], Types::time_ref(compressedWaveform).value()[2], 1.5 * period / numberPointsSampledWaveforms) &&
                 compressedWaveform.get_data()[2] == compressedWaveform.get_data()[3] &&
                 compressedWaveform.get_data()[0] == compressedWaveform.get_data()[3]) {
                     return WaveformLabel::UNIPOLAR_TRIANGULAR;
             }
             else if (compressedWaveform.get_data().size() == 4 &&
-                is_close_enough(compressedWaveform.get_time().value()[1], compressedWaveform.get_time().value()[2], 1.5 * period / numberPointsSampledWaveforms) &&
+                is_close_enough(Types::time_ref(compressedWaveform).value()[1], Types::time_ref(compressedWaveform).value()[2], 1.5 * period / numberPointsSampledWaveforms) &&
                 compressedWaveform.get_data()[0] == compressedWaveform.get_data()[3] &&
                 (compressedWaveform.get_data()[1] - compressedWaveform.get_data()[0]) *
                 (compressedWaveform.get_data()[2] - compressedWaveform.get_data()[0]) > 0) {
@@ -897,65 +895,65 @@ struct SignalsHelpers {
             else if (compressedWaveform.get_data().size() == 5 &&
                 !levelsOnBothSidesOfZero &&
                 !is_close_enough(rectangleVoltSecondsEdgesAtSecondAndFourthPoints(), 0, voltSecondTolerance) &&
-                is_close_enough(compressedWaveform.get_time().value()[0], compressedWaveform.get_time().value()[1], 1.5 * period / numberPointsSampledWaveforms) &&
+                is_close_enough(Types::time_ref(compressedWaveform).value()[0], Types::time_ref(compressedWaveform).value()[1], 1.5 * period / numberPointsSampledWaveforms) &&
                 compressedWaveform.get_data()[1] == compressedWaveform.get_data()[2] &&
-                is_close_enough(compressedWaveform.get_time().value()[2], compressedWaveform.get_time().value()[3], 1.5 * period / numberPointsSampledWaveforms) &&
+                is_close_enough(Types::time_ref(compressedWaveform).value()[2], Types::time_ref(compressedWaveform).value()[3], 1.5 * period / numberPointsSampledWaveforms) &&
                 compressedWaveform.get_data()[3] == compressedWaveform.get_data()[4] &&
                 compressedWaveform.get_data()[0] == compressedWaveform.get_data()[4]) {
                     return WaveformLabel::UNIPOLAR_RECTANGULAR;
             }
             else if (compressedWaveform.get_data().size() == 5 &&
                 (levelsOnBothSidesOfZero || is_close_enough(rectangleVoltSecondsEdgesAtSecondAndFourthPoints(), 0, voltSecondTolerance)) &&
-                is_close_enough(compressedWaveform.get_time().value()[0], compressedWaveform.get_time().value()[1], 1.5 * period / numberPointsSampledWaveforms) &&
+                is_close_enough(Types::time_ref(compressedWaveform).value()[0], Types::time_ref(compressedWaveform).value()[1], 1.5 * period / numberPointsSampledWaveforms) &&
                 compressedWaveform.get_data()[1] == compressedWaveform.get_data()[2] &&
-                is_close_enough(compressedWaveform.get_time().value()[2], compressedWaveform.get_time().value()[3], 1.5 * period / numberPointsSampledWaveforms) &&
+                is_close_enough(Types::time_ref(compressedWaveform).value()[2], Types::time_ref(compressedWaveform).value()[3], 1.5 * period / numberPointsSampledWaveforms) &&
                 compressedWaveform.get_data()[3] == compressedWaveform.get_data()[4] &&
                 compressedWaveform.get_data()[0] == compressedWaveform.get_data()[4]) {
                     return WaveformLabel::RECTANGULAR;
             }
             else if (compressedWaveform.get_data().size() == 5 &&
                 (levelsOnBothSidesOfZero || is_close_enough(rectangleVoltSecondsEdgesAtFirstAndThirdPoints(), 0, voltSecondTolerance)) &&
-                is_close_enough(compressedWaveform.get_time().value()[1], compressedWaveform.get_time().value()[2], 1.5 * period / numberPointsSampledWaveforms) &&
+                is_close_enough(Types::time_ref(compressedWaveform).value()[1], Types::time_ref(compressedWaveform).value()[2], 1.5 * period / numberPointsSampledWaveforms) &&
                 compressedWaveform.get_data()[0] == compressedWaveform.get_data()[1] &&
-                is_close_enough(compressedWaveform.get_time().value()[3], compressedWaveform.get_time().value()[4], 1.5 * period / numberPointsSampledWaveforms) &&
+                is_close_enough(Types::time_ref(compressedWaveform).value()[3], Types::time_ref(compressedWaveform).value()[4], 1.5 * period / numberPointsSampledWaveforms) &&
                 compressedWaveform.get_data()[2] == compressedWaveform.get_data()[3] &&
                 compressedWaveform.get_data()[0] == compressedWaveform.get_data()[4]) {
                     return WaveformLabel::RECTANGULAR;
             }
             else if (compressedWaveform.get_data().size() == 10 &&
                 compressedWaveform.get_data()[0] == compressedWaveform.get_data()[1] &&
-                is_close_enough(compressedWaveform.get_time().value()[1], compressedWaveform.get_time().value()[2], 1.5 * period / numberPointsSampledWaveforms) &&
+                is_close_enough(Types::time_ref(compressedWaveform).value()[1], Types::time_ref(compressedWaveform).value()[2], 1.5 * period / numberPointsSampledWaveforms) &&
                 compressedWaveform.get_data()[2] == compressedWaveform.get_data()[3] &&
-                is_close_enough(compressedWaveform.get_time().value()[3], compressedWaveform.get_time().value()[4], 1.5 * period / numberPointsSampledWaveforms) &&
+                is_close_enough(Types::time_ref(compressedWaveform).value()[3], Types::time_ref(compressedWaveform).value()[4], 1.5 * period / numberPointsSampledWaveforms) &&
                 compressedWaveform.get_data()[4] == compressedWaveform.get_data()[5] &&
-                is_close_enough(compressedWaveform.get_time().value()[5], compressedWaveform.get_time().value()[6], 1.5 * period / numberPointsSampledWaveforms) &&
+                is_close_enough(Types::time_ref(compressedWaveform).value()[5], Types::time_ref(compressedWaveform).value()[6], 1.5 * period / numberPointsSampledWaveforms) &&
                 compressedWaveform.get_data()[6] == compressedWaveform.get_data()[7] &&
-                is_close_enough(compressedWaveform.get_time().value()[7], compressedWaveform.get_time().value()[8], 1.5 * period / numberPointsSampledWaveforms) &&
+                is_close_enough(Types::time_ref(compressedWaveform).value()[7], Types::time_ref(compressedWaveform).value()[8], 1.5 * period / numberPointsSampledWaveforms) &&
                 compressedWaveform.get_data()[8] == compressedWaveform.get_data()[9] &&
                 compressedWaveform.get_data()[0] == compressedWaveform.get_data()[9]) {
                     return WaveformLabel::BIPOLAR_RECTANGULAR;
             }
             else if (compressedWaveform.get_data().size() == 6 &&
                 compressedWaveform.get_data()[0] == compressedWaveform.get_data()[1] &&
-                is_close_enough(compressedWaveform.get_time().value()[2] - compressedWaveform.get_time().value()[1], compressedWaveform.get_time().value()[4] - compressedWaveform.get_time().value()[3], 1.5 * period / numberPointsSampledWaveforms) &&
+                is_close_enough(Types::time_ref(compressedWaveform).value()[2] - Types::time_ref(compressedWaveform).value()[1], Types::time_ref(compressedWaveform).value()[4] - Types::time_ref(compressedWaveform).value()[3], 1.5 * period / numberPointsSampledWaveforms) &&
                 compressedWaveform.get_data()[2] == compressedWaveform.get_data()[3] &&
                 compressedWaveform.get_data()[4] == compressedWaveform.get_data()[5] &&
                 compressedWaveform.get_data()[0] == compressedWaveform.get_data()[5]) {
                     return WaveformLabel::BIPOLAR_TRIANGULAR;
             }
             else if (compressedWaveform.get_data().size() == 5 &&
-                is_close_enough(compressedWaveform.get_time().value()[0], compressedWaveform.get_time().value()[1], 1.5 * period / numberPointsSampledWaveforms) &&
+                is_close_enough(Types::time_ref(compressedWaveform).value()[0], Types::time_ref(compressedWaveform).value()[1], 1.5 * period / numberPointsSampledWaveforms) &&
                 compressedWaveform.get_data()[1] < compressedWaveform.get_data()[2] &&
-                is_close_enough(compressedWaveform.get_time().value()[2], compressedWaveform.get_time().value()[3], 1.5 * period / numberPointsSampledWaveforms) &&
+                is_close_enough(Types::time_ref(compressedWaveform).value()[2], Types::time_ref(compressedWaveform).value()[3], 1.5 * period / numberPointsSampledWaveforms) &&
                 compressedWaveform.get_data()[3] == compressedWaveform.get_data()[4] &&
                 compressedWaveform.get_data()[0] == compressedWaveform.get_data()[4]) {
                     return WaveformLabel::FLYBACK_PRIMARY;
             }
             else if (compressedWaveform.get_data().size() == 5 &&
                 compressedWaveform.get_data()[0] == compressedWaveform.get_data()[1] &&
-                is_close_enough(compressedWaveform.get_time().value()[1], compressedWaveform.get_time().value()[2], 1.5 * period / numberPointsSampledWaveforms) &&
+                is_close_enough(Types::time_ref(compressedWaveform).value()[1], Types::time_ref(compressedWaveform).value()[2], 1.5 * period / numberPointsSampledWaveforms) &&
                 compressedWaveform.get_data()[2] > compressedWaveform.get_data()[3] &&
-                is_close_enough(compressedWaveform.get_time().value()[3], compressedWaveform.get_time().value()[4], 1.5 * period / numberPointsSampledWaveforms) &&
+                is_close_enough(Types::time_ref(compressedWaveform).value()[3], Types::time_ref(compressedWaveform).value()[4], 1.5 * period / numberPointsSampledWaveforms) &&
                 compressedWaveform.get_data()[0] == compressedWaveform.get_data()[4]) {
                     return WaveformLabel::FLYBACK_SECONDARY;
             }
@@ -995,10 +993,10 @@ struct SignalsHelpers {
         if (numberSamples < 2 || (numberSamples & (numberSamples - 1)) != 0) {
             Types::fail(ErrorCode::INVALID_INPUT, "Sampled waveform size is not a power of 2: " + std::to_string(numberSamples));
         }
-        if (sampledWaveform.get_time()) {
+        if (Types::time_ref(sampledWaveform)) {
             // The sinc^2 factor holds for uniform samples only; unevenly spaced "samples" could be
             // knots or samples, and the two give different harmonics.
-            const std::vector<double> time = sampledWaveform.get_time().value();  // get_time() returns by value
+            const std::vector<double>& time = Types::time_ref(sampledWaveform).value();
             if (time.size() != numberSamples) {
                 Types::fail(ErrorCode::INVALID_INPUT, "Sampled waveform has " + std::to_string(time.size()) + " time values for " + std::to_string(numberSamples) + " samples");
             }
@@ -1479,7 +1477,7 @@ struct SignalsHelpers {
 // ---------------------------------------------------------------------------
 template <class Types>
 bool Signals<Types>::is_waveform_imported(const Waveform& waveform, size_t numberPointsSampledWaveforms) {
-    if (!waveform.get_time()) {
+    if (!Types::time_ref(waveform)) {
         return false;
     }
     else {
@@ -1489,9 +1487,9 @@ bool Signals<Types>::is_waveform_imported(const Waveform& waveform, size_t numbe
 
 template <class Types>
 bool Signals<Types>::is_waveform_sampled(const Waveform& waveform, size_t numberPointsSampledWaveforms) {
-    // get_time() returns the optional BY VALUE (a copy of the whole axis), so it is asked once: this is
+    // This is
     // is_waveform_imported's test (a time axis, more samples than the sampler's) written out.
-    if (!waveform.get_time()) {
+    if (!Types::time_ref(waveform)) {
         return false;
     }
     else if (waveform.get_data().size() > numberPointsSampledWaveforms) {
@@ -1589,7 +1587,7 @@ auto Signals<Types>::compress_waveform(const Waveform& waveform, std::optional<d
         if (data.size() < 2) {
             return waveform;
         }
-        auto time = waveform.get_time().value();
+        auto time = Types::time_ref(waveform).value();
         if (time.size() < 2) {
             return waveform;
         }
@@ -1674,11 +1672,11 @@ double Signals<Types>::try_guess_duty_cycle(const Waveform& waveform, WaveformLa
     if (label != WaveformLabel::CUSTOM) {
         switch(label) {
             case WaveformLabel::TRIANGULAR: {
-                if (waveform.get_time()->size() == 3) {
-                    return (waveform.get_time().value()[1] - waveform.get_time()->front()) / (waveform.get_time()->back() - waveform.get_time()->front());
+                if (Types::time_ref(waveform)->size() == 3) {
+                    return (Types::time_ref(waveform).value()[1] - Types::time_ref(waveform)->front()) / (Types::time_ref(waveform)->back() - Types::time_ref(waveform)->front());
                 }
-                else if (waveform.get_time()->size() == 4) {
-                    return ((waveform.get_time().value()[1] + waveform.get_time().value()[2]) / 2 - waveform.get_time()->front()) / (waveform.get_time()->back() - waveform.get_time()->front());
+                else if (Types::time_ref(waveform)->size() == 4) {
+                    return ((Types::time_ref(waveform).value()[1] + Types::time_ref(waveform).value()[2]) / 2 - Types::time_ref(waveform)->front()) / (Types::time_ref(waveform)->back() - Types::time_ref(waveform)->front());
                 }
                 // A MEASURED triangle keeps far more than four vertices, and
                 // breaking here dropped it through to the mid-level crossing —
@@ -1687,35 +1685,35 @@ double Signals<Types>::try_guess_duty_cycle(const Waveform& waveform, WaveformLa
                 return Helpers::triangle_duty_from_samples(waveform);
             }
             case WaveformLabel::UNIPOLAR_TRIANGULAR: {
-                return (waveform.get_time().value()[1] - waveform.get_time()->front()) / (waveform.get_time()->back() - waveform.get_time()->front());
+                return (Types::time_ref(waveform).value()[1] - Types::time_ref(waveform)->front()) / (Types::time_ref(waveform)->back() - Types::time_ref(waveform)->front());
             }
             case WaveformLabel::RECTANGULAR: {
-                return (waveform.get_time().value()[2] - waveform.get_time()->front()) / (waveform.get_time()->back() - waveform.get_time()->front());
+                return (Types::time_ref(waveform).value()[2] - Types::time_ref(waveform)->front()) / (Types::time_ref(waveform)->back() - Types::time_ref(waveform)->front());
             }
             case WaveformLabel::UNIPOLAR_RECTANGULAR: {
-                return (waveform.get_time().value()[2] - waveform.get_time()->front()) / (waveform.get_time()->back() - waveform.get_time()->front());
+                return (Types::time_ref(waveform).value()[2] - Types::time_ref(waveform)->front()) / (Types::time_ref(waveform)->back() - Types::time_ref(waveform)->front());
             }
             case WaveformLabel::BIPOLAR_RECTANGULAR: {
-                return (waveform.get_time().value()[3] - waveform.get_time().value()[2]) / (waveform.get_time()->back() - waveform.get_time()->front());
+                return (Types::time_ref(waveform).value()[3] - Types::time_ref(waveform).value()[2]) / (Types::time_ref(waveform)->back() - Types::time_ref(waveform)->front());
             }
             case WaveformLabel::BIPOLAR_TRIANGULAR: {
-                return (waveform.get_time().value()[2] - waveform.get_time().value()[1]) / (waveform.get_time()->back() - waveform.get_time()->front());
+                return (Types::time_ref(waveform).value()[2] - Types::time_ref(waveform).value()[1]) / (Types::time_ref(waveform)->back() - Types::time_ref(waveform)->front());
             }
             case WaveformLabel::FLYBACK_PRIMARY:{
-                if (waveform.get_time()->size() == 4) {
-                    return (waveform.get_time().value()[1] - waveform.get_time()->front()) / (waveform.get_time()->back() - waveform.get_time()->front());
+                if (Types::time_ref(waveform)->size() == 4) {
+                    return (Types::time_ref(waveform).value()[1] - Types::time_ref(waveform)->front()) / (Types::time_ref(waveform)->back() - Types::time_ref(waveform)->front());
                 }
-                else if (waveform.get_time()->size() == 5) {
-                    return (waveform.get_time().value()[2] - waveform.get_time()->front()) / (waveform.get_time()->back() - waveform.get_time()->front());
+                else if (Types::time_ref(waveform)->size() == 5) {
+                    return (Types::time_ref(waveform).value()[2] - Types::time_ref(waveform)->front()) / (Types::time_ref(waveform)->back() - Types::time_ref(waveform)->front());
                 }
                 break;
             }
             case WaveformLabel::FLYBACK_SECONDARY:{
-                if (waveform.get_time()->size() == 4) {
-                    return (waveform.get_time().value()[1] - waveform.get_time()->front()) / (waveform.get_time()->back() - waveform.get_time()->front());
+                if (Types::time_ref(waveform)->size() == 4) {
+                    return (Types::time_ref(waveform).value()[1] - Types::time_ref(waveform)->front()) / (Types::time_ref(waveform)->back() - Types::time_ref(waveform)->front());
                 }
-                else if (waveform.get_time()->size() == 5) {
-                    return (waveform.get_time().value()[2] - waveform.get_time()->front()) / (waveform.get_time()->back() - waveform.get_time()->front());
+                else if (Types::time_ref(waveform)->size() == 5) {
+                    return (Types::time_ref(waveform).value()[2] - Types::time_ref(waveform)->front()) / (Types::time_ref(waveform)->back() - Types::time_ref(waveform)->front());
                 }
                 break;
             }
@@ -1728,11 +1726,11 @@ double Signals<Types>::try_guess_duty_cycle(const Waveform& waveform, WaveformLa
     }
 
     if (!is_waveform_sampled(waveform, numberPointsSampledWaveforms)) {
-        if (waveform.get_time() && waveform.get_time()->size() >= 3) {
+        if (Types::time_ref(waveform) && Types::time_ref(waveform)->size() >= 3) {
             // A handful of vertices is an analytical shape described by its corner
             // times — read the duty straight off them.
-            auto timeVec = waveform.get_time().value();
-            auto dataVec = waveform.get_data();
+            const auto& timeVec = Types::time_ref(waveform).value();
+            const auto& dataVec = waveform.get_data();
             double totalPeriod = timeVec.back() - timeVec.front();
             if (totalPeriod > 0) {
                 if (dataVec.size() == 3) {
@@ -2003,7 +2001,7 @@ auto Signals<Types>::calculate_sampled_waveform(Waveform waveform, double freque
         throw std::invalid_argument("Waveform must have at least 2 data points");
     }
 
-    if (!waveform.get_time()) { // This means the waveform is equidistant
+    if (!Types::time_ref(waveform)) { // This means the waveform is equidistant
         // Without time data, frequency must be provided
         if (!std::isfinite(frequency) || frequency <= 0) {
             throw std::invalid_argument("Invalid frequency: " + std::to_string(frequency));
@@ -2016,7 +2014,7 @@ auto Signals<Types>::calculate_sampled_waveform(Waveform waveform, double freque
         time = Helpers::linear_spaced_array(0, 1. / Helpers::roundFloat(frequency, 9), data.size());
     }
     else {
-        time = waveform.get_time().value();
+        time = Types::time_ref(waveform).value();
         if (time.size() != data.size()) {
             throw std::invalid_argument("Waveform has " + std::to_string(data.size()) + " data points but " + std::to_string(time.size()) + " time points");
         }
@@ -2212,7 +2210,7 @@ std::vector<std::complex<double>> Signals<Types>::calculate_exact_fourier_coeffi
 template <class Types>
 auto Signals<Types>::calculate_fourier_series(const Waveform& waveform, double frequency, size_t numberPointsSampledWaveforms) -> FourierSeries {
     FourierSeries series;
-    if (!waveform.get_time()) {
+    if (!Types::time_ref(waveform)) {
         // Data only: samples with no knots to be exact about, so this keeps the plain DFT of the
         // samples, harmonics 0..N/2-1. Every path that has knots or a time axis goes through
         // the exact branches below (ABT #1460).
@@ -2246,7 +2244,7 @@ auto Signals<Types>::calculate_fourier_series(const Waveform& waveform, double f
         // long, N T / (N - 1), and a pure sine leaked into every harmonic up to N/2 (ABT #1879).
         // check_time_axis_spans_one_period tells the two apart against the excitation period, and
         // throws for an axis that spans neither.
-        const auto time = waveform.get_time().value();
+        const auto& time = Types::time_ref(waveform).value();
         if (is_waveform_sampled(waveform, numberPointsSampledWaveforms) && Helpers::has_uniform_time_step(time) &&
             check_time_axis_spans_one_period(time, frequency)) {
             coefficients = Helpers::uniform_samples_exact_coefficients(waveform);
@@ -2320,7 +2318,7 @@ std::complex<double> Signals<Types>::calculate_harmonic_phasor(const FourierSeri
 
 template <class Types>
 auto Signals<Types>::calculate_waveform_fourier_series(const Waveform& waveform, double frequency, size_t numberPointsSampledWaveforms) -> FourierSeries {
-    if (!waveform.get_time()) {
+    if (!Types::time_ref(waveform)) {
         // The harmonics list of a waveform without a time axis from its sampled version
         // (Inputs::calculate_harmonics_data(waveform, sampledWaveform, f)): the same here.
         auto sampledWaveform = calculate_sampled_waveform(waveform, frequency, std::nullopt, numberPointsSampledWaveforms);
@@ -2444,7 +2442,7 @@ auto Signals<Types>::calculate_harmonics_data(const Waveform& waveform, double f
 
         const auto series = calculate_fourier_series(waveform, frequency, numberPointsSampledWaveforms);
         const auto& coefficients = series.coefficients;
-        if (!waveform.get_time()) {
+        if (!Types::time_ref(waveform)) {
             // The plain DFT of the samples, harmonics 0..N/2-1 (amplitude expressions unchanged).
             harmonics.get_mutable_amplitudes().push_back(std::abs(coefficients[0]));
             for (size_t i = 1; i < coefficients.size(); ++i) {
@@ -2668,7 +2666,7 @@ auto Signals<Types>::calculate_processed_data(Waveform waveform, double frequenc
         sampledWaveform = calculate_sampled_waveform(waveform, frequencyValue, std::nullopt, numberPointsSampledWaveforms);
     }
     // Harmonics from the knots themselves when there is a time axis: exact, no sampling (ABT #1460).
-    auto harmonics = calculate_harmonics_data(waveform.get_time() ? waveform : sampledWaveform, frequencyValue, trimHarmonics, harmonicTrimLossShare, numberPointsSampledWaveforms);
+    auto harmonics = calculate_harmonics_data(Types::time_ref(waveform) ? waveform : sampledWaveform, frequencyValue, trimHarmonics, harmonicTrimLossShare, numberPointsSampledWaveforms);
     return calculate_processed_data(harmonics, waveform, includeAdvancedData, processed, numberPointsSampledWaveforms);
 }
 
@@ -2693,7 +2691,7 @@ auto Signals<Types>::calculate_processed_data(Harmonics harmonics, Waveform wave
     }
     auto sampledDataToProcess = waveform;
 
-    if (waveform.get_time() && waveform.get_data().size() < numberPointsSampledWaveforms) {
+    if (Types::time_ref(waveform) && waveform.get_data().size() < numberPointsSampledWaveforms) {
         auto frequency = harmonics.get_frequencies()[1];
         sampledDataToProcess = calculate_sampled_waveform(waveform, frequency, std::nullopt, numberPointsSampledWaveforms);
     }
@@ -2710,7 +2708,7 @@ auto Signals<Types>::calculate_processed_data(Harmonics harmonics, Waveform wave
         // calculate_waveform_average dereferences waveform.get_time() (UB for a data-only
         // waveform, which the schema allows) — for those, average the resampled uniform
         // waveform instead, same as the sampled branch.
-        if (is_waveform_sampled(waveform, numberPointsSampledWaveforms) || !waveform.get_time()) {
+        if (is_waveform_sampled(waveform, numberPointsSampledWaveforms) || !Types::time_ref(waveform)) {
             processedResult.set_average(std::accumulate(std::begin(sampledDataToProcess.get_data()), std::end(sampledDataToProcess.get_data()), 0.0) /
                              sampledDataToProcess.get_data().size());
         }
@@ -2804,7 +2802,7 @@ auto Signals<Types>::complete_excitation(Waveform currentWaveform, Waveform volt
     SignalDescriptor current;
     auto currentProcessed = calculate_processed_data(currentWaveform, switchingFrequency, true, std::nullopt, trimHarmonics, harmonicTrimLossShare, numberPointsSampledWaveforms);
     auto sampledCurrentWaveform = calculate_sampled_waveform(currentWaveform, switchingFrequency, std::nullopt, numberPointsSampledWaveforms);
-    auto currentHarmonics = calculate_harmonics_data(currentWaveform.get_time() ? currentWaveform : sampledCurrentWaveform, switchingFrequency, trimHarmonics, harmonicTrimLossShare, numberPointsSampledWaveforms);
+    auto currentHarmonics = calculate_harmonics_data(Types::time_ref(currentWaveform) ? currentWaveform : sampledCurrentWaveform, switchingFrequency, trimHarmonics, harmonicTrimLossShare, numberPointsSampledWaveforms);
     // Store the resampled (power-of-2) waveform so downstream consumers
     // (MagnetizingInductance, harmonics derivation, FFT-based pipelines)
     // get the standardized waveform contract the callers expect. The raw
@@ -2819,7 +2817,7 @@ auto Signals<Types>::complete_excitation(Waveform currentWaveform, Waveform volt
     SignalDescriptor voltage;
     auto voltageProcessed = calculate_processed_data(voltageWaveform, switchingFrequency, true, std::nullopt, trimHarmonics, harmonicTrimLossShare, numberPointsSampledWaveforms);
     auto sampledVoltageWaveform = calculate_sampled_waveform(voltageWaveform, switchingFrequency, std::nullopt, numberPointsSampledWaveforms);
-    auto voltageHarmonics = calculate_harmonics_data(voltageWaveform.get_time() ? voltageWaveform : sampledVoltageWaveform, switchingFrequency, trimHarmonics, harmonicTrimLossShare, numberPointsSampledWaveforms);
+    auto voltageHarmonics = calculate_harmonics_data(Types::time_ref(voltageWaveform) ? voltageWaveform : sampledVoltageWaveform, switchingFrequency, trimHarmonics, harmonicTrimLossShare, numberPointsSampledWaveforms);
     voltage.set_waveform(sampledVoltageWaveform);
     voltage.set_processed(voltageProcessed);
     voltage.set_harmonics(voltageHarmonics);
@@ -2834,10 +2832,7 @@ auto Signals<Types>::complete_excitation(Waveform currentWaveform, Waveform volt
 
 template <class Types>
 double Signals<Types>::calculate_waveform_average(const Waveform& waveform, std::optional<double> frequency) {
-    // get_time() returns the optional BY VALUE, so indexing it inside the loop copied the whole
-    // time axis twice per sample: O(N^2), minutes for an imported waveform with a few hundred
-    // thousand points. Take it once.
-    const auto time = waveform.get_time().value();
+    const auto& time = Types::time_ref(waveform).value();
     const auto& data = waveform.get_data();
     if (frequency && Signals<Types>::check_time_axis_spans_one_period(time, frequency.value())) {
         // Open axis (ABT #1713): sample i holds over [t_i, t_i+1), the last one over one more step
@@ -3293,7 +3288,7 @@ auto Signals<Types>::calculate_integral_waveform(Waveform waveform, bool subtrac
         resultWaveform = sum_waveform(resultWaveform, -area / period);
     }
 
-    // Taken once: get_time() copies the whole axis on every call (see calculate_waveform_average).
+    // Taken once: get_time() copies the whole axis on every call.
     const auto resultTime = resultWaveform.get_time().value();
     const auto& resultData = resultWaveform.get_data();
     std::vector<double> distinctData;
@@ -3825,6 +3820,12 @@ std::vector<size_t> Signals<Types>::regularize_switching_cycle_valleys(const std
     for (size_t cycleIndex = 0; cycleIndex < numberCycles; ++cycleIndex) {
         durations[cycleIndex] = time[valleys[cycleIndex + 1]] - time[valleys[cycleIndex]];
     }
+    // A cycle is merged below 0.5 of its yardstick and cut from 1.5 of it, and every yardstick below lies between the
+    // shortest and the longest cycle: when those are within a factor of 1.4 no cycle is either, and the valleys stay.
+    const auto [shortest, longest] = std::minmax_element(durations.begin(), durations.end());
+    if (*shortest > 0 && *longest < 1.4 * *shortest && std::all_of(durations.begin(), durations.end(), [](double duration) { return std::isfinite(duration); })) {
+        return valleys;
+    }
     // Each cycle's yardstick is the median duration of the found cycles around it (up to switchingCycleYardstickHalfWidth on
     // each side, itself excluded), taken once from the cycles as found. A yardstick of the cycles as they are being merged
     // grows with every merge and merges the record away: on the drives AFE record (2048 samples, 12-13 per cycle) the
@@ -3834,17 +3835,22 @@ std::vector<size_t> Signals<Types>::regularize_switching_cycle_valleys(const std
     constexpr size_t switchingCycleYardstickHalfWidth = 4;
     std::vector<double> yardsticks(numberCycles);
     for (size_t cycleIndex = 0; cycleIndex < numberCycles; ++cycleIndex) {
-        std::vector<double> around;
+        // Kept sorted as they come: at most twice the half width of them, so no allocation and no sort per cycle.
+        std::array<double, 2 * switchingCycleYardstickHalfWidth> around;
+        size_t numberAround = 0;
         size_t first = cycleIndex > switchingCycleYardstickHalfWidth ? cycleIndex - switchingCycleYardstickHalfWidth : 0;
         size_t last = std::min(numberCycles - 1, cycleIndex + switchingCycleYardstickHalfWidth);
         for (size_t other = first; other <= last; ++other) {
             if (other != cycleIndex) {
-                around.push_back(durations[other]);
+                size_t position = numberAround++;
+                for (; position > 0 && durations[other] < around[position - 1]; --position) {
+                    around[position] = around[position - 1];
+                }
+                around[position] = durations[other];
             }
         }
-        std::sort(around.begin(), around.end());
-        size_t middle = around.size() / 2;
-        yardsticks[cycleIndex] = around.size() % 2 == 1 ? around[middle] : (around[middle - 1] + around[middle]) / 2;
+        size_t middle = numberAround / 2;
+        yardsticks[cycleIndex] = numberAround % 2 == 1 ? around[middle] : (around[middle - 1] + around[middle]) / 2;
     }
     // The smaller of the fall into valley `valleyIndex` (from the highest sample since the previous valley, or the
     // record's start) and the rise out of it (to the highest sample before the next valley, or the record's end).
@@ -4020,29 +4026,25 @@ double Signals<Types>::get_switching_frequency(const OperatingPointExcitation& e
 template <class Types>
 void Signals<Types>::make_waveform_size_power_of_two(OperatingPointExcitation& excitation, double frequency, const SamplingOptions& options) {
     // A signal that carries only `processed` (RMS/peak) without a waveform has nothing to resample.
-    if (auto currentOptional = excitation.get_current()) {
+    // Read in place; copied only when it is resampled.
+    auto resampled = [](const std::optional<SignalDescriptor>& signal) {
+        return signal && Types::waveform_ref(*signal) && !Helpers::is_size_power_of_2(Types::waveform_ref(*signal)->get_data());
+    };
+    if (resampled(Types::current_ref(excitation))) {
+        auto currentOptional = excitation.get_current();
         auto& current = currentOptional.value();
-        if (auto currentWaveformOptional = current.get_waveform()) {
-            const auto& currentWaveform = currentWaveformOptional.value();
-            if (!Helpers::is_size_power_of_2(currentWaveform.get_data())) {
-                auto currentSampledWaveform = Helpers::sample(options, currentWaveform, frequency);
-                current.set_waveform(currentSampledWaveform);
-                current.set_harmonics(Helpers::harmonics_of(options, currentWaveform, currentSampledWaveform, frequency));
-                current.set_processed(Helpers::processed_of(options, current, currentSampledWaveform, true, current.get_processed()));
-                excitation.set_current(std::move(currentOptional));
-            }
-        }
+        const Waveform currentWaveform = Types::waveform_ref(current).value();
+        auto currentSampledWaveform = Helpers::sample(options, currentWaveform, frequency);
+        current.set_waveform(currentSampledWaveform);
+        current.set_harmonics(Helpers::harmonics_of(options, currentWaveform, currentSampledWaveform, frequency));
+        current.set_processed(Helpers::processed_of(options, current, currentSampledWaveform, true, current.get_processed()));
+        excitation.set_current(std::move(currentOptional));
     }
-    if (auto voltageOptional = excitation.get_voltage()) {
+    if (resampled(Types::voltage_ref(excitation))) {
+        auto voltageOptional = excitation.get_voltage();
         auto& voltage = voltageOptional.value();
-        if (auto voltageWaveformOptional = voltage.get_waveform()) {
-            const auto& voltageWaveform = voltageWaveformOptional.value();
-            if (!Helpers::is_size_power_of_2(voltageWaveform.get_data())) {
-                auto voltageSampledWaveform = Helpers::sample(options, voltageWaveform, frequency);
-                voltage.set_waveform(voltageSampledWaveform);
-                excitation.set_voltage(std::move(voltageOptional));
-            }
-        }
+        voltage.set_waveform(Helpers::sample(options, Types::waveform_ref(voltage).value(), frequency));
+        excitation.set_voltage(std::move(voltageOptional));
     }
 }
 

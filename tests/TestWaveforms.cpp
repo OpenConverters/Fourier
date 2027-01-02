@@ -1,5 +1,6 @@
 // Creating, sampling, recognising and transforming waveforms, on types generated straight from the PEAS schemas.
 #include "TestTypes.h"
+#include <fourier/Fft.h>
 
 #include <algorithm>
 #include <chrono>
@@ -1359,4 +1360,39 @@ TEST_CASE("Test_Swing_Centre_Is_The_Midpoint_Of_A_Custom_Waveform", "[signals][o
     customWithoutPeaks.set_label(WaveformLabel::CUSTOM);
     customWithoutPeaks.set_offset(0);
     REQUIRE_THROWS(Signals::calculate_swing_centre(customWithoutPeaks));
+}
+
+// The transform keeps the twiddles of the last size: every size against the definition, going back and forth between them.
+TEST_CASE("fft matches the definition of the transform at every size, whatever size came before", "[fft]") {
+    for (size_t size : {8, 256, 2, 8, 64, 1024, 64}) {
+        std::vector<std::complex<double>> samples(size);
+        for (size_t n = 0; n < size; ++n) {
+            samples[n] = {std::sin(0.7 * n) + (n % 3), std::cos(1.3 * n * n)};
+        }
+        auto transformed = samples;
+        fourier::fft(transformed);
+        for (size_t k = 0; k < size; ++k) {
+            std::complex<double> expected = 0;
+            for (size_t n = 0; n < size; ++n) {
+                expected += samples[n] * std::polar(1.0, -2 * fourier::kFftPi * double(k * n % size) / size);
+            }
+            CAPTURE(size, k);
+            CHECK(std::abs(transformed[k] - expected) < 1e-11 * size);
+        }
+    }
+}
+
+// Samples near the largest double take the product that repairs infinities.
+TEST_CASE("fft of huge samples scales like the fft of small ones", "[fft]") {
+    std::vector<std::complex<double>> small(16), huge(16);
+    for (size_t n = 0; n < 16; ++n) {
+        small[n] = {std::sin(0.9 * n), 0.25 * n};
+        huge[n] = small[n] * 1e295;
+    }
+    fourier::fft(small);
+    fourier::fft(huge);
+    for (size_t k = 0; k < 16; ++k) {
+        CAPTURE(k);
+        CHECK(std::abs(huge[k] / 1e295 - small[k]) < 1e-11);
+    }
 }
